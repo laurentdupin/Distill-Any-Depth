@@ -37,12 +37,6 @@ public:
 
 private:
     void select_linear_tile(std::uint32_t rows);
-    bool select_half_attention(
-        const VulkanBuffer& current,
-        VulkanBuffer& normalized,
-        VulkanBuffer& qkv,
-        VulkanBuffer& attention,
-        std::uint32_t tokens);
     const VulkanBuffer& linear_weight(const std::string& name) const;
     void linear(
         VulkanBuffer& output, const VulkanBuffer& input,
@@ -62,7 +56,6 @@ private:
     bool linear_block16_ = false;
     std::uint32_t linear_vector_tile_ = 8;
     bool linear_half_weight_ = false;
-    std::unordered_map<std::uint32_t, bool> half_attention_by_tokens_;
 };
 
 }  // namespace dad

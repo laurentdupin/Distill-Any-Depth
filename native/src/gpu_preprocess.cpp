@@ -17,10 +17,6 @@ GpuPreprocessor::GpuPreprocessor(VulkanContext& context)
               VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
               VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
           },
-          {
-              VK_ACCESS_SHADER_READ_BIT,
-              VK_ACCESS_SHADER_WRITE_BIT,
-          },
           6 * sizeof(std::uint32_t))),
       texture_pipeline_(context.create_pipeline(
           dad_preprocess_texture_spv,
@@ -28,10 +24,6 @@ GpuPreprocessor::GpuPreprocessor(VulkanContext& context)
           {
               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
               VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-          },
-          {
-              VK_ACCESS_SHADER_READ_BIT,
-              VK_ACCESS_SHADER_WRITE_BIT,
           },
           4 * sizeof(std::uint32_t))) {
     pipeline_.set_debug_name("preprocess_rgba");

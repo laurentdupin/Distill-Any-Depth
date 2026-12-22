@@ -664,7 +664,7 @@ public:
                 request.wait_fence_value);
             VulkanSemaphore signal = context_.import_d3d12_fence(
                 slot->shared.fence_handle, signal_value);
-            VulkanSubmission submission = context_.batch_async(
+            VulkanSubmission submission = context_.sequence_async(
                 std::move(wait),
                 std::move(signal),
                 [&] {
@@ -849,7 +849,7 @@ public:
                     ? request.signal_fence_handle
                     : reinterpret_cast<std::uintptr_t>(slot->shared.fence_handle)),
                 signal_value);
-            VulkanSubmission submission = context_.batch_async(
+            VulkanSubmission submission = context_.sequence_async(
                 std::move(wait),
                 std::move(signal),
                 [&] {

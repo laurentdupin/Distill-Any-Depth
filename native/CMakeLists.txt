@@ -48,11 +48,8 @@ if(DAD_WITH_VULKAN)
             DEPENDS
                 "${SOURCE}" ${INFERBRIDGE_MODEL_SHADER_DEPENDENCIES}
                 "${INFERBRIDGE_MODEL_SHADER_DIR}/indexing.h"
-                "${INFERBRIDGE_MODEL_SHADER_DIR}/conv2d_common.glsl"
                 "${INFERBRIDGE_MODEL_SHADER_DIR}/linear_common.glsl"
-                "${INFERBRIDGE_MODEL_SHADER_DIR}/linear_vec_common.glsl"
                 "${INFERBRIDGE_MODEL_SHADER_DIR}/project_tokens_common.glsl"
-                "${INFERBRIDGE_MODEL_SHADER_DIR}/conv_transpose_nonoverlap_common.glsl"
             VERBATIM
         )
         add_custom_command(
@@ -61,24 +58,18 @@ if(DAD_WITH_VULKAN)
                 "-DINPUT=${SPIRV}"
                 "-DOUTPUT=${HEADER}"
                 "-DVARIABLE=dad_${NAME}_spv"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_binary.cmake"
-            DEPENDS "${SPIRV}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_binary.cmake"
+                -P "${INFERBRIDGE_EMBED_SCRIPT}"
+            DEPENDS "${SPIRV}" "${INFERBRIDGE_EMBED_SCRIPT}"
             VERBATIM
         )
         set(DAD_SHADER_HEADERS ${DAD_SHADER_HEADERS} "${HEADER}" PARENT_SCOPE)
     endfunction()
 
-    dad_compile_shader(elementwise)
     dad_compile_shader(linear)
     dad_compile_shader(linear16)
-    dad_compile_shader(linear_half)
-    dad_compile_shader(linear16_half)
     dad_compile_shader(linear_vec4)
     dad_compile_shader(linear_vec8)
     dad_compile_shader(linear_vec16)
-    dad_compile_shader(linear_vec4_half)
-    dad_compile_shader(linear_vec8_half)
-    dad_compile_shader(linear_vec16_half)
     dad_compile_shader(gelu)
     dad_compile_shader(layer_norm)
     dad_compile_shader(add_scaled)
@@ -86,22 +77,8 @@ if(DAD_WITH_VULKAN)
     dad_compile_shader(position_bicubic)
     dad_compile_shader(add_position)
     dad_compile_shader(add)
-    dad_compile_shader(bmm)
-    dad_compile_shader(bmm_score_half)
-    dad_compile_shader(bmm_value_half)
-    dad_compile_shader(softmax_lastdim)
-    dad_compile_shader(softmax_lastdim_half)
     dad_compile_shader(project_tokens)
     dad_compile_shader(project_tokens_half)
-    dad_compile_shader(conv2d)
-    dad_compile_shader(conv2d_pointwise_gemm)
-    dad_compile_shader(conv2d8)
-    dad_compile_shader(conv2d_half)
-    dad_compile_shader(conv2d8_half)
-    dad_compile_shader(conv2d_tiled)
-    dad_compile_shader(conv2d_tiled16x8)
-    dad_compile_shader(conv_transpose_nonoverlap)
-    dad_compile_shader(conv_transpose_nonoverlap_half)
     dad_compile_shader(bilinear_align_false)
     dad_compile_shader(bilinear_align_false_image)
     dad_compile_shader(bilinear_align_true)
@@ -111,13 +88,15 @@ if(DAD_WITH_VULKAN)
     dad_compile_shader(relu)
     dad_compile_shader(preprocess_rgba)
     dad_compile_shader(preprocess_texture)
-    foreach(SHARED_SHADER quantize_rows_int8 linear_int8_tiled)
-        inferbridge_compile_native_support_shader(
-            NAME "${SHARED_SHADER}" PREFIX dad
-            GENERATED_DIR "${DAD_GENERATED_DIR}"
-            EMBED_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_binary.cmake"
-            OUT_VAR DAD_SHADER_HEADERS)
-    endforeach()
+    inferbridge_compile_convolution_shaders(
+        PREFIX dad GENERATED_DIR "${DAD_GENERATED_DIR}"
+        OUT_VAR DAD_SHADER_HEADERS)
+    inferbridge_compile_linear_shaders(
+        PREFIX dad GENERATED_DIR "${DAD_GENERATED_DIR}"
+        OUT_VAR DAD_SHADER_HEADERS)
+    inferbridge_compile_attention_shaders(
+        PREFIX dad GENERATED_DIR "${DAD_GENERATED_DIR}"
+        OUT_VAR DAD_SHADER_HEADERS)
 endif()
 
 add_library(distill_any_depth SHARED
@@ -200,7 +179,7 @@ install(TARGETS distill_any_depth
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
 )
 install(FILES include/distill_any_depth.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-install(FILES include/inferbridge_harness.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES "${INFERBRIDGE_HARNESS_HEADER}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 if(DAD_BUILD_TOOLS)
     add_executable(dad_run tools/dad_run.c)

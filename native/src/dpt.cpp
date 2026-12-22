@@ -64,51 +64,16 @@ DptHead::DptHead(
         default:
             throw std::invalid_argument("unsupported DPT encoder");
     }
-    select_convolution_block();
+    select_convolution_precision();
 }
 
-void DptHead::select_convolution_block() {
-    convolution_block8_ = false;
-    // Half-weight DPT convolution still accumulates in FP32 and prevents use of
-    // the substantially faster tiled FP32-weight kernel. Keep the DPT head on
-    // FP32 weights while the transformer uses the requested reduced precision.
-    convolution_half_weight_ = false;
-    constexpr std::uint32_t side = 16;
-    const VkDeviceSize bytes =
-        elements(side, side, features_) * sizeof(float);
-    VulkanBuffer input = context_.create_device_buffer(bytes);
-    VulkanBuffer output = context_.create_device_buffer(bytes);
-    const VulkanBuffer& convolution_weight = selected_weight(
-        "depth_head.scratch.refinenet1.resConfUnit2.conv1.weight");
-    const VulkanBuffer& convolution_bias = weight(
-        weights_,
-        "depth_head.scratch.refinenet1.resConfUnit2.conv1.bias");
-    const auto run = [&](bool tiled) {
-        const auto start = std::chrono::steady_clock::now();
-        context_.batch([&] {
-            for (int repetition = 0; repetition < 8; ++repetition) {
-                operators_.conv2d(
-                    output, input, convolution_weight, convolution_bias,
-                    side, side, features_, features_, 3, 1, 1, true,
-                    false, convolution_half_weight_, tiled);
-            }
-        });
-        return std::chrono::duration<double, std::micro>(
-            std::chrono::steady_clock::now() - start).count();
-    };
-    run(false);
-    run(true);
-    std::array<double, 3> direct{};
-    std::array<double, 3> tiled{};
-    for (std::size_t sample = 0; sample < direct.size(); ++sample) {
-        direct[sample] = run(false);
-        tiled[sample] = run(true);
-    }
-    std::sort(direct.begin(), direct.end());
-    std::sort(tiled.begin(), tiled.end());
-    convolution_tiled_ = tiled[1] < direct[1] * 0.95;
+void DptHead::select_convolution_precision() {
+    // The shared kernels compute in FP32 and unpack half weights to it, so
+    // keep the DPT head on FP32 weights while the transformer uses the
+    // requested reduced precision.
+    convolution_half_weight_ = weights_.select_fp16(false);
     weights_.retain_dpt_precision(convolution_half_weight_);
-    convolution_block_selected_ = true;
+    convolution_precision_selected_ = true;
 }
 
 const VulkanBuffer& DptHead::selected_weight(
@@ -120,14 +85,16 @@ const VulkanBuffer& DptHead::selected_weight(
 }
 
 FeatureMap DptHead::conv(
-    FeatureMap&& input,
+    const FeatureMap& input,
     const std::string& weight_name,
     const std::string& bias_name,
     std::uint32_t output_channels,
     std::uint32_t kernel,
     std::uint32_t stride,
     std::uint32_t padding,
-    bool has_bias) {
+    bool has_bias,
+    std::uint32_t activation,
+    const VulkanBuffer* residual) {
     const std::uint32_t output_width =
         (input.width + 2 * padding - kernel) / stride + 1;
     const std::uint32_t output_height =
@@ -157,47 +124,37 @@ FeatureMap DptHead::conv(
         stride,
         padding,
         has_bias,
-        convolution_block8_,
         convolution_half_weight_,
-        convolution_tiled_);
+        1,
+        activation,
+        residual);
     return output;
 }
 
 FeatureMap DptHead::residual_unit(
     FeatureMap&& input,
     const std::string& prefix) {
-    const std::uint32_t count =
-        static_cast<std::uint32_t>(
-            elements(input.width, input.height, input.channels));
-    FeatureMap activated{
-        context_.create_device_buffer(std::uint64_t(count) * sizeof(float)),
-        input.width,
-        input.height,
-        input.channels,
-    };
-    operators_.relu(activated.buffer, input.buffer, count);
-    FeatureMap first = conv(
-        std::move(activated),
+    FeatureMap output = conv(
+        input,
         prefix + ".conv1.weight",
         prefix + ".conv1.bias",
         input.channels,
         3,
         1,
         1,
-        true);
-    operators_.relu(first.buffer, first.buffer, count);
-    FeatureMap second = conv(
-        std::move(first),
+        true,
+        ConvolutionKernels::input_relu | ConvolutionKernels::output_relu);
+    return conv(
+        output,
         prefix + ".conv2.weight",
         prefix + ".conv2.bias",
         input.channels,
         3,
         1,
         1,
-        true);
-    operators_.add(
-        second.buffer, second.buffer, input.buffer, count);
-    return second;
+        true,
+        0,
+        &input.buffer);
 }
 
 FeatureMap DptHead::fusion(
@@ -248,8 +205,8 @@ FeatureMap DptHead::forward(EncoderOutput&& encoded) {
         encoded.embedding != embedding_) {
         throw std::invalid_argument("invalid DPT encoder output");
     }
-    if (!convolution_block_selected_) {
-        select_convolution_block();
+    if (!convolution_precision_selected_) {
+        select_convolution_precision();
     }
     FeatureMap layers[4];
     const auto run_projections = [&] {
@@ -418,12 +375,8 @@ FeatureMap DptHead::forward(EncoderOutput&& encoded) {
             3,
             1,
             1,
-            true);
-        operators_.relu(
-            full.buffer,
-            full.buffer,
-            static_cast<std::uint32_t>(
-                elements(full.width, full.height, full.channels)));
+            true,
+            ConvolutionKernels::output_relu);
         depth = conv(
             std::move(full),
             "depth_head.scratch.output_conv2.2.weight",
@@ -432,11 +385,8 @@ FeatureMap DptHead::forward(EncoderOutput&& encoded) {
             1,
             1,
             0,
-            true);
-        operators_.relu(
-            depth.buffer,
-            depth.buffer,
-            depth.width * depth.height);
+            true,
+            ConvolutionKernels::output_relu);
     });
     };
     if (encoded.tokens > 2000) {
